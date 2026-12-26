@@ -1650,6 +1650,11 @@ fn elaborate_class_in_scope(
                         let kt = kdt.map(|k| class_local_typedef_target(c, k, u8::MAX));
                         typedefs_snapshot(|td| coll_key_kind(kt, unpacked_params, td, None))
                     }) {
+                        if let Some(row) =
+                            associative_row_bounds(&shape, &effective_dims, unpacked_scope)
+                        {
+                            array_prop_decl_dims.insert(decl.name.name.clone(), row);
+                        }
                         prop_coll_shapes.insert(decl.name.name.clone(), shape);
                     }
                     if !is_static {

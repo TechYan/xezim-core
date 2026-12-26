@@ -211,6 +211,24 @@ pub fn coll_key_kind(
     }
 }
 
+/// §7.4.5, §7.6: an associative key has no fixed bounds. Preserve the
+/// declared order of its fixed row separately from the normalized shape.
+/// Do not turn an unresolved specialization into its default bounds.
+pub(super) fn associative_row_bounds(
+    shape: &CollShape,
+    dims: &[UnpackedDimension],
+    params: &HashMap<String, Value>,
+) -> Option<Vec<(i64, i64)>> {
+    let (Dim::Assoc(_), row) = shape.dims.split_first()? else {
+        return None;
+    };
+    if !row.iter().all(|d| matches!(d, Dim::Fixed(Some(_)))) {
+        return None;
+    }
+    declared_unpacked_dims(dims.get(1..)?, params)
+        .filter(|bounds| bounds.iter().any(|&(left, right)| left > right))
+}
+
 /// Records the declared [`CollShape`] of a module/package-scope collection.
 pub(super) fn record_coll_shape(
     elab: &mut ElaboratedModule,
@@ -218,11 +236,19 @@ pub(super) fn record_coll_shape(
     dims: &[UnpackedDimension],
     params: Option<&HashMap<String, Value>>,
 ) {
-    let params = Some(params.unwrap_or(&elab.parameters));
-    let shape = CollShape::of(dims, params, |kdt| {
-        coll_key_kind(kdt, params, Some(&elab.typedefs), Some(&elab.typedef_types))
+    let params = params.unwrap_or(&elab.parameters);
+    let shape = CollShape::of(dims, Some(params), |kdt| {
+        coll_key_kind(
+            kdt,
+            Some(params),
+            Some(&elab.typedefs),
+            Some(&elab.typedef_types),
+        )
     });
     if let Some(shape) = shape {
+        if let Some(row) = associative_row_bounds(&shape, dims, params) {
+            elab.unpacked_decl_dims.insert(name.to_string(), row);
+        }
         elab.coll_shapes.insert(name.to_string(), shape);
     }
 }

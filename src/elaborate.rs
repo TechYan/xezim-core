@@ -2813,6 +2813,8 @@ pub struct ElaboratedClass {
     /// dimension (`int ds[3:1]`). `array_properties` / `array_nd_properties`
     /// normalize to `(lo, hi)`, which loses the direction an assignment
     /// pattern, `%p`, `foreach` and `$left`/`$right` follow.
+    /// For associative arrays with a descending fixed row, only the
+    /// row dimensions have bounds. The associative key is omitted.
     #[serde(default)]
     pub array_prop_decl_dims: HashMap<String, Vec<(i64, i64)>>,
 }
@@ -3192,6 +3194,8 @@ pub struct ElaboratedModule {
     /// (§20.7 array queries must report declared order — `[3:1]` has
     /// $left=3/$right=1 and $increment=1; the arrays* tables normalize to
     /// (lo, hi) and lose it).
+    /// A descending fixed row under an associative key records just the
+    /// bounds of the row, as in `ElaboratedClass::array_prop_decl_dims`.
     pub unpacked_decl_dims: crate::shared_names::SharedSliceMap<(i64, i64)>,
     /// Packed vectors declared with an ASCENDING range (`logic [0:7]`), mapped
     /// to their width. Bit/part selects index these from the MSB end (label 0 =
