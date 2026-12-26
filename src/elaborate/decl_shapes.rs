@@ -1054,6 +1054,25 @@ pub(super) fn unwrap_type_op_expr(mut e: &Expression) -> &Expression {
     }
 }
 
+/// §6.23, §6.20.3: in a type parameter actual, `type(net)` denotes the
+/// declaration in the instantiating scope. Keep the type itself (including
+/// struct members, signing and bounds) for the normal type override path.
+pub(super) fn type_operator_actual(expr: &Expression) -> Option<DataType> {
+    let ExprKind::SystemCall(call) = &expr.kind else {
+        return None;
+    };
+    if call.name != "$__xz_type_op" || call.args.len() != 1 {
+        return None;
+    }
+    let operand = unwrap_type_op_expr(expr);
+    if let ExprKind::TypeLiteral(dt) = &operand.kind {
+        return Some((**dt).clone());
+    }
+    let decl = decl_shape_of(&decl_shape_operand_name(operand)?)?;
+    // Do not strip a declarator's unpacked dimensions to its element type.
+    decl.unpacked.is_empty().then_some(decl.data_type)
+}
+
 /// §20.6.2 `$bits` and the §20.7 array queries over a declared variable of the
 /// scope being elaborated: `$bits(fx)`, `$size(fx2, 2)`, `$increment(pu)`.
 /// Outer `None`: operand is not such a declared variable; `Some(None)`: the

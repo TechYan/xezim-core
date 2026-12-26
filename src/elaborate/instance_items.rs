@@ -889,6 +889,9 @@ pub(super) fn inline_instantiation_items(
                     );
                 }
                 let expr_as_type_ref = |v: &Expression| -> Option<DataType> {
+                    if let Some(dt) = type_operator_actual(v) {
+                        return Some(dt);
+                    }
                     if let ExprKind::Ident(bx_ident) = &v.kind { let hier = &**bx_ident;
                         // §26.3 / §8.23: `T`, `pkg::T`, `pkg::cls::T` — the
                         // parser never fills `hier.root` for `::`, and every
