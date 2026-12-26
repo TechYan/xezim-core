@@ -8,6 +8,7 @@ mod final_procedure_controls;
 mod flat_leaf_inlining;
 mod gated_clk_cell_passthrough;
 mod initializer_names_its_own_variable;
+mod interface_assignment;
 mod lazy_always_forms;
 mod name_key;
 mod nested_extern_methods_842;
