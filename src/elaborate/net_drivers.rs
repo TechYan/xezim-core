@@ -1099,6 +1099,31 @@ fn net_select_index(base: &Expression, index: &Expression, elab: &ElaboratedModu
     constant(index)
 }
 
+/// §11.5.1: constant select endpoints in the declaration's index space.
+/// Both whole vectors and members of packed structures can be selected.
+fn net_select_labels<'a>(
+    lhs: &'a Expression,
+    elab: &ElaboratedModule,
+) -> Option<(&'a Expression, i64, i64)> {
+    match &lhs.kind {
+        ExprKind::Index { expr, index } => {
+            let i = net_select_index(expr, index, elab)?;
+            Some((expr, i, i))
+        }
+        ExprKind::RangeSelect(s) => {
+            let a = net_select_index(&s.expr, &s.left, elab)?;
+            let b = const_eval_i64_with_params(&s.right, Some(&elab.parameters))?;
+            match s.kind {
+                RangeKind::Constant => Some((&s.expr, a, b)),
+                RangeKind::IndexedUp if b > 0 => Some((&s.expr, a.checked_add(b - 1)?, a)),
+                RangeKind::IndexedDown if b > 0 => Some((&s.expr, a, a.checked_sub(b - 1)?)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The constant bit span `(net, lo, hi)` a continuous assign drives: the whole
 /// net for a bare name, or the physical bits of a constant bit/part select
 /// (`w[3]`, `w[7:2]`, `w[2 +: 4]`). `None` for anything else (a variable
@@ -1125,24 +1150,7 @@ pub(super) fn cont_assign_net_span(
             || elab.arrays_2d.contains_key(n)
             || elab.arrays_nd.contains_key(n)
     };
-    let (base, l, r) = match &lhs.kind {
-        ExprKind::Index { expr, index } => {
-            let i = net_select_index(expr, index, elab)?;
-            (expr, i, i)
-        }
-        ExprKind::RangeSelect(bx_range_select1) => {
-            let (expr, kind, left, right) = (&bx_range_select1.expr, &bx_range_select1.kind, &bx_range_select1.left, &bx_range_select1.right);
-            let a = net_select_index(expr, left, elab)?;
-            let b = const_eval_i64_with_params(right, Some(&elab.parameters))?;
-            match kind {
-                RangeKind::Constant => (expr, a, b),
-                RangeKind::IndexedUp if b > 0 => (expr, a + b - 1, a),
-                RangeKind::IndexedDown if b > 0 => (expr, a, a - b + 1),
-                _ => return None,
-            }
-        }
-        _ => return None,
-    };
+    let (base, l, r) = net_select_labels(lhs, elab)?;
     let n = ident_flat_name(base).filter(|n| !unpacked(n))?;
     let w = net_width(&n)? as i64;
     // Label → physical bit (§7.4.1). A single non-normalized dimension is
@@ -1172,13 +1180,21 @@ pub(super) fn cont_assign_net_span(
 /// (§6.6.1) instead of overwriting the whole net. The member's bits are
 /// recorded in `packed_struct_fields` as (name, lsb offset, width).
 ///
-/// The target names the member as the LAST segment of its path (`s.x`,
-/// `u.s.x`); the segments before it name the net.
+/// The target names the member as the last segment of its path (`s.x`,
+/// `u.s.x`), optionally followed by a constant bit or part select.
 fn packed_member_net_span(
     lhs: &Expression,
     elab: &ElaboratedModule,
 ) -> Option<(String, u32, u32)> {
-    let (base, member) = match &lhs.kind {
+    if elab.packed_struct_fields.is_empty() {
+        return None;
+    }
+    let (target, selected) = match &lhs.kind {
+        ExprKind::Index { expr, .. } => (expr.as_ref(), true),
+        ExprKind::RangeSelect(s) => (s.expr.as_ref(), true),
+        _ => (lhs, false),
+    };
+    let (base, member) = match &target.kind {
         ExprKind::Ident(h) => {
             if h.path.len() < 2 {
                 return None;
@@ -1203,8 +1219,6 @@ fn packed_member_net_span(
         }
         _ => return None,
     };
-    // The base must be a WHOLE net: a further select addresses a part of
-    // the member, which the member's own width does not describe.
     if !elab.nets.contains(base.as_str()) {
         return None;
     }
@@ -1216,7 +1230,36 @@ fn packed_member_net_span(
     if hi >= w {
         return None;
     }
-    Some((base, lo, hi))
+    if !selected {
+        return Some((base, lo, hi));
+    }
+    // §7.4.1: the right bound labels the least significant element,
+    // including ascending and nonzero ranges. Use the member declaration
+    // before translating to the enclosing net's physical bit numbers.
+    let (_, l, r) = net_select_labels(lhs, elab)?;
+    let dt = elab.var_decl_types.get(&base)?;
+    let DataType::Struct(su) = resolve_typedef_chain(dt, &elab.typedef_types) else {
+        return None;
+    };
+    let field = su
+        .members
+        .iter()
+        .find(|m| m.declarators.iter().any(|d| d.name.name == member))?;
+    let dims = packed_vector_dims_chained(&field.data_type, &elab.parameters, &elab.typedef_types)?;
+    let &(dl, dr) = dims.first()?;
+    let count = u32::try_from(dl.abs_diff(dr)).ok()?.checked_add(1)?;
+    if !width.is_multiple_of(count) {
+        return None;
+    }
+    let stride = width / count;
+    let physical = |p: i64| {
+        if !(dl.min(dr)..=dl.max(dr)).contains(&p) {
+            return None;
+        }
+        Some(lo + (p.abs_diff(dr) as u32) * stride)
+    };
+    let (a, b) = (physical(l)?, physical(r)?);
+    Some((base, a.min(b), a.max(b) + (stride - 1)))
 }
 
 /// The bits of the net a continuous assignment drives: a whole net, a bit
