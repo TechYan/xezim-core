@@ -268,3 +268,52 @@ endmodule
         }
     }
 }
+
+#[test]
+fn unpacked_actual_bits_in_a_process_include_every_element() {
+    // §6.20.3, §20.6.2: an unpacked type's bit-stream size includes
+    // the fixed bounds, once, even in a deferred process body.
+    let src = r#"
+class formats #(int W=1, int N=2);
+  typedef logic [W-1:0] row_t [N];
+endclass
+module leaf #(parameter type T=logic);
+  T row;
+  int total;
+  initial total=$bits(T);
+endmodule
+module mid #(int W=7, int N=5);
+  typedef formats#(W,N) shape_t;
+  typedef logic [W-1:0] local_t [N][3:2];
+  leaf #(shape_t::row_t) a();
+  leaf #(.T(local_t)) b();
+endmodule
+module top;
+  mid u();
+  leaf #(bit [10:0]) c();
+endmodule
+"#;
+    let mut m = xezim_core::parse_and_elaborate_multi(
+        &[src.to_string()],
+        Some("top"),
+        &[],
+        &["t.sv".to_string()],
+        &[],
+    )
+    .expect("elaborate")
+    .1;
+    m.materialize_pending();
+    let mut sizes = Vec::new();
+    for block in &m.initial_blocks {
+        let xezim_core::ast::stmt::StatementKind::BlockingAssign { rvalue, .. } = &block.stmt.kind
+        else {
+            panic!("expected a blocking assignment");
+        };
+        sizes.push(xezim_core::elaborate::const_eval_i64_with_params(rvalue, None).unwrap());
+    }
+    sizes.sort_unstable();
+    assert_eq!(sizes, [11, 35, 70]);
+    assert_eq!(m.arrays.get("u.a.row"), Some(&(0, 4, 7)));
+    assert!(m.arrays.contains_key("u.b.row"));
+    assert!(!m.arrays.contains_key("c.row"));
+}
