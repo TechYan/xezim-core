@@ -56,6 +56,39 @@ endmodule
 }
 
 #[test]
+fn a_type_actual_keeps_the_parent_class_specialization() {
+    // §6.20.3, §6.23, §8.25: both forms refer to the enclosing
+    // instance's specialization, whose parameter is hidden in the child.
+    let src = r#"
+package defs;
+  class formats #(parameter int N=3);
+    typedef struct packed { logic [N-1:0] payload; logic flag; } word_t;
+  endclass
+endpackage
+module inner #(parameter type T = logic);
+  T saved;
+endmodule
+module mid #(parameter int W=10);
+  import defs::*;
+  typedef formats#(W) local_t;
+  wire local_t::word_t value;
+  inner #(.T(type(value))) a();
+  inner #(local_t::word_t) b();
+endmodule
+module top;
+  mid #(12) left();
+  mid #(17) right();
+endmodule
+"#;
+    for (instance, expected) in [("left", 13), ("right", 18)] {
+        for child in ["a", "b"] {
+            let path = format!("{instance}.{child}.saved");
+            assert_eq!(width(src, &path), Some(expected), "{path}");
+        }
+    }
+}
+
+#[test]
 fn type_of_a_packed_variable_passes_through_a_type_parameter() {
     let src = format!(
         "{LEVELS}
