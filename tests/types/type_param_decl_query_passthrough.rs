@@ -29,6 +29,47 @@ endmodule
 "#;
 
 #[test]
+fn type_of_a_net_uses_the_instantiating_scopes_packed_fields() {
+    // §6.23, §6.20.3: both named and positional actuals use the parent's
+    // declared type. Two instances of the same parent have different widths.
+    let src = r#"
+module inner #(parameter type T = logic [7:0]);
+  T saved;
+endmodule
+module mid #(parameter W=12);
+  typedef struct packed { logic [W-1:0] data; logic flag; } word_t;
+  wire word_t item;
+  inner #(.T(type(item))) a();
+  inner #(type(item)) b();
+endmodule
+module top;
+  mid #(12) left();
+  mid #(17) right();
+endmodule
+"#;
+    for (instance, expected) in [("left", 13), ("right", 18)] {
+        for child in ["a", "b"] {
+            let name = format!("{instance}.{child}.saved");
+            assert_eq!(width(src, &name), Some(expected), "{name}");
+        }
+    }
+}
+
+#[test]
+fn type_of_a_packed_variable_passes_through_a_type_parameter() {
+    let src = format!(
+        "{LEVELS}
+module top;
+  logic [66:0] a, b;
+  mid #(.T(type(a))) m (.i(a), .o(b));
+endmodule
+"
+    );
+    assert_eq!(width(&src, "m.v"), Some(67));
+    assert_eq!(width(&src, "m.u.v"), Some(67));
+}
+
+#[test]
 fn bits_of_a_variable_reaches_the_grandchild() {
     let src = format!(
         "{LEVELS}
