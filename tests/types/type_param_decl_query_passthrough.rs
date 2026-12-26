@@ -219,3 +219,52 @@ endmodule
     assert_eq!(width(&src, "c.m.v"), Some(36));
     assert_eq!(width(&src, "c.m.u.v"), Some(36));
 }
+
+#[test]
+fn a_typedef_scope_retains_the_class_specialization_in_a_property() {
+    // §6.18, §8.25: either alias names the same specialization, including
+    // when an additional packed dimension appears on the reference.
+    let src = r#"
+package defs;
+  class formats #(int W=8);
+    typedef struct packed { logic [3:0] kind; logic [W-1:0] bits; } word_t;
+  endclass
+  typedef formats #(68) full_t;
+  typedef full_t alias_t;
+  class holder;
+    full_t::word_t data;
+    alias_t::word_t [1:0] pair;
+  endclass
+endpackage
+module top;
+  import defs::*;
+  holder h;
+endmodule
+"#;
+    let mut m = xezim_core::parse_and_elaborate_multi(
+        &[src.to_string()],
+        Some("top"),
+        &[],
+        &["t.sv".to_string()],
+        &[],
+    )
+    .expect("elaborate")
+    .1;
+    m.materialize_pending();
+    for (name, expected) in [("data", 72), ("pair", 144)] {
+        let dt = &m.classes["holder"].property_types[name];
+        for resolved in [
+            xezim_core::elaborate::specialized_decl_type(dt, &m),
+            xezim_core::elaborate::specialized_decl_type_in_design(dt, &m),
+        ] {
+            let width = resolved.as_ref().map(|ty| {
+                xezim_core::elaborate::resolve_type_width(
+                    ty,
+                    Some(&m.parameters),
+                    Some(&m.typedefs),
+                )
+            });
+            assert_eq!(width, Some(expected), "{name}");
+        }
+    }
+}
