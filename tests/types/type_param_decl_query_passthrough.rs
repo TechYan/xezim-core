@@ -89,6 +89,47 @@ endmodule
 }
 
 #[test]
+fn unpacked_class_type_actuals_keep_their_storage_shape() {
+    // §6.20.3, §7.4, §8.25: the shape used to declare storage must
+    // match the dimensions used by the constant array queries.
+    let src = r#"
+class formats #(int W=1, int N=2);
+  typedef logic [W-1:0] row_t [N];
+endclass
+module inner #(parameter type T = logic);
+  T saved;
+  logic [$size(T)-1:0] count;
+endmodule
+module mid #(parameter int W=12, N=3);
+  typedef formats#(W,N) local_t;
+  inner #(local_t::row_t) u();
+endmodule
+module top;
+  mid #(7,5) a();
+  mid #(13,4) b();
+  inner #(bit [5:0]) c();
+endmodule
+"#;
+    let mut m = xezim_core::parse_and_elaborate_multi(
+        &[src.to_string()],
+        Some("top"),
+        &[],
+        &["t.sv".to_string()],
+        &[],
+    )
+    .expect("elaborate")
+    .1;
+    m.materialize_pending();
+    for (inst, n, w) in [("a.u", 5, 7), ("b.u", 4, 13)] {
+        assert_eq!(m.signals[&format!("{inst}.count")].width, n);
+        let key = format!("{inst}.saved");
+        assert_eq!(m.arrays.get(&key), Some(&(0, i64::from(n) - 1, w)), "{key}");
+    }
+    assert!(!m.arrays.contains_key("c.saved"));
+    assert_eq!(m.signals["c.saved"].width, 6);
+}
+
+#[test]
 fn type_of_a_packed_variable_passes_through_a_type_parameter() {
     let src = format!(
         "{LEVELS}
