@@ -1474,6 +1474,20 @@ pub(super) fn inline_instantiation_items(
                     // The override's dimensions are the parent's expressions.
                     saved_type_shapes.push((tp_name.clone(), tls_typedef_shape(&tp_name)));
                     tls_register_typedef_shape(&tp_name, &resolved_dt, &dims);
+                    // §6.20.3, §7.4: declarations use the unpacked typedef
+                    // table, while constant queries read the shape above.
+                    // Keep the bare name only while inlining this instance.
+                    if dims.is_empty() {
+                        if let Some(old) = elab.typedef_unpacked_dims.remove(&tp_name) {
+                            saved_unpacked_dims.push((tp_name.clone(), Some(old)));
+                        }
+                    } else {
+                        let old = elab
+                            .typedef_unpacked_dims
+                            .insert(tp_name.clone(), dims.clone());
+                        saved_unpacked_dims.push((tp_name.clone(), old));
+                        elab.typedef_unpacked_dims.insert(cat2(&inst_prefix, &tp_name), dims);
+                    }
                     elab.typedef_types.insert(tp_name.clone(), resolved_dt.clone());
                     type_overrides.push((tp_name, resolved_dt));
                 }
