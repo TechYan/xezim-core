@@ -1728,6 +1728,9 @@ impl<'a> Binder<'a> {
         if let Some(s) = &c.clock_signal {
             c.clock_bound = self.ident(s);
         }
+        for event in &mut c.clock_events {
+            self.event_expr(event);
+        }
         [&mut c.default_input_skew, &mut c.default_output_skew]
             .into_iter()
             .flatten()

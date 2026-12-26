@@ -5652,7 +5652,76 @@ pub fn elaborate_module_with_defs(
 
     check_packed_widths()?;
     check_class_const_error()?;
+    if all_defs.is_none() {
+        lower_clocking_events(&mut elab);
+    }
     Ok(elab)
+}
+
+/// §14.3, §9.4.2: a clocking block has one event even when several
+/// alternatives match at once. After port substitution, use the same event
+/// evaluation as a procedural wait. An NBA toggle coalesces simultaneous
+/// matches and gives clockvars and waiters the same edge before Observed.
+pub(super) fn lower_clocking_events(elab: &mut ElaboratedModule) {
+    let mut serial = 0;
+    for cb in elab.clocking_blocks.values_mut() {
+        if cb.clock_events.is_empty() {
+            continue;
+        }
+        let scope = cb.name.name.rsplit_once('.').map_or("", |(scope, _)| scope);
+        let name = loop {
+            let candidate = format!("__xz_clocking_event${serial}");
+            serial += 1;
+            if !elab.signals.contains_key(&candidate) {
+                break candidate;
+            }
+        };
+        let span = cb.span;
+        let target = make_ident_expr(&name);
+        let toggle = Statement::new(
+            StatementKind::NonblockingAssign {
+                lvalue: target.clone(),
+                delay: None,
+                rvalue: Expression::new(
+                    ExprKind::Unary {
+                        op: UnaryOp::BitNot,
+                        operand: Box::new(target),
+                    },
+                    span,
+                ),
+            },
+            span,
+        );
+        let events = std::mem::take(&mut cb.clock_events);
+        elab.always_blocks.push(AlwaysBlock {
+            kind: AlwaysKind::Always,
+            scope: scope.to_string(),
+            stmt: Statement::new(
+                StatementKind::TimingControl {
+                    control: TimingControl::Event(EventControl::EventExpr(events)),
+                    stmt: Box::new(toggle),
+                },
+                span,
+            ),
+        });
+        elab.signals.insert(
+            name.clone(),
+            Signal {
+                name: name.as_str().into(),
+                width: 1,
+                is_signed: false,
+                is_real: false,
+                is_const: false,
+                direction: None,
+                value: Value::from_u64(0, 1).into(),
+                type_name: None,
+            },
+        );
+        elab.two_state_signals.insert(name.clone());
+        cb.clock_signal = Some(Identifier { name, span });
+        cb.clock_bound = Bound::UNSET;
+        cb.clock_edge = Some(Edge::Edge);
+    }
 }
 
 /// §11.13 / issue #2029 #6: whether a parameter initializer references (only)

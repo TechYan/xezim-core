@@ -8119,6 +8119,10 @@ pub(super) fn inline_instantiation_items(
                         };
                         let mut new_cd = cd.as_ref().clone();
                         new_cd.name.name = cat2(&inst_prefix, &cd.name.name);
+                        for event in &mut new_cd.clock_events {
+                            event.expr = rewrite(&event.expr);
+                            event.iff = event.iff.as_ref().map(&rewrite);
+                        }
                         if let Some(clk) = &cd.clock_signal {
                             // §14.3, §25.3: a clocking event on a member
                             // of an interface port (`@(posedge tif.clk)`)

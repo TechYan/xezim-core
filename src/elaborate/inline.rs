@@ -61,6 +61,7 @@ fn inline_instantiations_core(
     elab.elided_port_hashes.dedup();
     // The instances' and interfaces' own arrays, as the top's.
     register_nd_struct_array_members(elab);
+    lower_clocking_events(elab);
     check_packed_widths()?;
     Ok(false)
 }

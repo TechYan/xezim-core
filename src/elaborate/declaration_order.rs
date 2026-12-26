@@ -1311,6 +1311,9 @@ pub(super) fn check_module_use_before_decl(
                         if let Some(id) = &c.clock_signal {
                             self.name(&id.name, scope);
                         }
+                        for event in &c.clock_events {
+                            self.event_expr(event, scope);
+                        }
                         for e in [&c.default_input_skew, &c.default_output_skew]
                             .into_iter()
                             .flatten()

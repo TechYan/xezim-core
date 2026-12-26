@@ -453,7 +453,8 @@ pub use value::Value;
 ///         v0xac: randsequence interleaving and recursion limit (§18.17).
 ///         v0xad: retain scopes per resolved net and driver.
 ///         v0xae: shared specify data and explicit zero-delay stages.
-pub const XEZIM_BYTECODE_MAGIC: &[u8; 8] = b"XEZIMBC\xae";
+///         v0xaf: compound and guarded clocking events (§14.3).
+pub const XEZIM_BYTECODE_MAGIC: &[u8; 8] = b"XEZIMBC\xaf";
 // Distinguish mixed-language artifacts without changing the SV format.
 // Keep the seven-byte prefix recognized by the CLI artifact detector.
 const VHDL_MAGIC: &[u8; 8] = b"XEZIMBC\xf6";

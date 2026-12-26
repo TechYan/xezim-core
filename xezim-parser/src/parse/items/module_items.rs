@@ -1038,12 +1038,18 @@ impl<'a> Parser<'a> {
                     span: self.span_from(start),
                 });
                 self.hoist_clocking_block_declarations(&id.name, &cb_events, declared);
+                // A simple clock already fits in clock_signal/clock_edge.
+                // Keep guards and all alternatives through name resolution.
+                if matches!(&cb_events[..], [ev] if ev.iff.is_none()) {
+                    cb_events = Vec::new();
+                }
                 Some(ModuleItem::ClockingDeclaration(Box::new(ClockingDeclaration {
                     name: id,
                     clock_signal: clock_signal_id,
                     clock_bound: Default::default(),
                     decl: Default::default(),
                     clock_edge,
+                    clock_events: cb_events,
                     default_input_skew: default_input_skew.map(Box::new),
                     default_output_skew: default_output_skew.map(Box::new),
                     default_output_edge,
@@ -1276,6 +1282,7 @@ impl<'a> Parser<'a> {
                                 clock_bound: Default::default(),
                                 decl: Default::default(),
                                 clock_edge: None,
+                                clock_events: Vec::new(),
                                 default_input_skew: None,
                                 default_output_skew: None,
                                 default_output_edge: None,
