@@ -132,3 +132,28 @@ fn every_scope_records_each_dimension() {
     // `[N]` with `N` a parameter is a fixed dimension at package scope too.
     assert_eq!(dims(s, "pn"), Some(vec![fixed(0, 2), Dim::Queue]));
 }
+
+/// §7.4.5, §7.6: a fixed row follows its own left-to-right order.
+#[test]
+fn associative_rows_keep_declared_fixed_bounds() {
+    let d = elaborate(
+        r#"
+module top;
+  logic [7:0] colors[string][4:2];
+  int mixed[int][2][-1:-3];
+  class Store;
+    int data[int][3:1];
+    int nested[int][string][3:1];
+  endclass
+endmodule
+"#,
+    );
+    let decl = |name: &str| d.unpacked_decl_dims.get(name).map(|v| v.to_vec());
+    assert_eq!(decl("colors"), Some(vec![(4, 2)]));
+    assert_eq!(decl("mixed"), Some(vec![(0, 1), (-1, -3)]));
+    let props = &d.classes["Store"].array_prop_decl_dims;
+    assert_eq!(props.get("data"), Some(&vec![(3, 1)]));
+    assert!(!props.contains_key("nested"));
+    // Bounds checks still need the normalized low and high indices.
+    assert_eq!(d.coll_shapes["colors"].dims[1], Dim::Fixed(Some((2, 4))));
+}
