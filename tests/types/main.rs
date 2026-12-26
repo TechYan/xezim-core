@@ -20,6 +20,7 @@ mod defparam_cross_file;
 mod descending_struct_member;
 mod duplicate_typedef;
 mod empty_string_literal;
+mod instance_class_type_arguments;
 mod literal_pattern_index;
 mod negative_literal_text;
 mod nested_member_select;
