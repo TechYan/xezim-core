@@ -2151,7 +2151,16 @@ fn specialized_decl_type_at(
     else {
         return None;
     };
-    if !type_args.is_empty() || !name.scopes.iter().any(|s| !s.type_args.is_empty()) {
+    // §6.18, §8.25: the arguments may be on a typedef naming the
+    // specialization. Let specialization_binding follow that alias chain.
+    if !type_args.is_empty()
+        || !name.scopes.iter().enumerate().any(|(i, s)| {
+            !s.type_args.is_empty()
+                || name.bound.has_explicit_empty_spec(i)
+                || (elab.typedef_types.contains_key(&s.name.name)
+                    && !elab.packages.contains(&s.name.name))
+        })
+    {
         return None;
     }
     let inner = specialized_class_scope_type_at(name, elab, scope, 0)?;
