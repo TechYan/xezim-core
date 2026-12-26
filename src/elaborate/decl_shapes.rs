@@ -372,20 +372,22 @@ pub(super) fn tls_typedef_shape(name: &str) -> TypedefShapeSave {
 pub(super) fn type_param_shape(
     dt: &DataType,
     mut shape: DataType,
+    actual_dims: Option<Vec<UnpackedDimension>>,
     env: &HashMap<String, Value>,
 ) -> (DataType, Vec<UnpackedDimension>) {
     lsdd_data_type(&mut shape, env);
-    let mut unpacked = match dt {
-        DataType::TypeReference {
-            name: tn,
-            dimensions,
-            ..
-        } if dimensions.is_empty() && tn.scopes.is_empty() => {
-            TYPEDEF_SHAPES_TLS.with(|c| c.borrow().1.get(&tn.name.name).cloned())
-        }
-        _ => None,
-    }
-    .unwrap_or_default();
+    let mut unpacked = actual_dims
+        .or_else(|| match dt {
+            DataType::TypeReference {
+                name: tn,
+                dimensions,
+                ..
+            } if dimensions.is_empty() && tn.scopes.is_empty() => {
+                TYPEDEF_SHAPES_TLS.with(|c| c.borrow().1.get(&tn.name.name).cloned())
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
     for d in unpacked.iter_mut() {
         match d {
             UnpackedDimension::Range { left, right, .. } => {

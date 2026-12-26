@@ -117,9 +117,23 @@ pub(super) fn query_of_bound_type_param(name: &str, args: &[Expression]) -> Opti
     }
     let t = &h.path[0].name.name;
     if name == "$bits" {
-        return TYPE_BIND_WIDTHS_TLS
+        // §20.6.2: the stored packed width is for one element. Only the
+        // leading unpacked dimensions contribute additional elements.
+        let element = TYPE_BIND_WIDTHS_TLS
             .with(|c| c.borrow().as_ref().and_then(|m| m.get(t).copied()))
-            .map(i64::from);
+            .map(i64::from)?;
+        return TYPE_BIND_QUERIES_TLS.with(|c| {
+            let c = c.borrow();
+            let Some(q) = c.as_ref().and_then(|m| m.get(t)) else {
+                return Some(element);
+            };
+            q.dims
+                .iter()
+                .take(q.unpacked)
+                .try_fold(element, |bits, &(l, r)| {
+                    bits.checked_mul(i64::try_from(l.abs_diff(r)).ok()?.checked_add(1)?)
+                })
+        });
     }
     let dim = match args.get(1) {
         Some(d) => usize::try_from(const_eval_i64_with_params(d, None)?).ok()?,

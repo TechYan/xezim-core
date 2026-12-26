@@ -1390,13 +1390,13 @@ pub(super) fn inline_instantiation_items(
                         // from type(signal)) uses the parent's specialization.
                         // Following the bare typedef chain first can discard
                         // the alias and leave its class parameters unbound.
-                        let (resolved, class_dims) = match &dt {
+                        let (resolved, actual_dims) = match &dt {
                             DataType::TypeReference { name, .. } if name.has_scope() => {
                                 resolve_specialized_class_data_type(&dt, scoped_eval_params, elab)
                             }
                             _ => None,
                         }
-                        .map(|spec| (spec.data_type, spec.unpacked_dims))
+                        .map(|spec| (spec.data_type, Some(spec.unpacked_dims)))
                         .unwrap_or_else(|| {
                             let scoped = scope_override_typerefs(
                                 &dt,
@@ -1404,9 +1404,19 @@ pub(super) fn inline_instantiation_items(
                                 prefix,
                                 &elab.typedef_types,
                             );
+                            // An enclosing instance's typedef can have only
+                            // a qualified entry in the declaration tables.
+                            let dims = match &scoped {
+                                DataType::TypeReference {
+                                    name, dimensions, ..
+                                } if dimensions.is_empty() => {
+                                    elab.typedef_unpacked_dims.get(&name.qualified()).cloned()
+                                }
+                                _ => None,
+                            };
                             (
                                 resolve_typedef_chain_packed(&scoped, &elab.typedef_types),
-                                Vec::new(),
+                                dims,
                             )
                         });
                         // §6.20.3: a member type of the actual names a type of
@@ -1431,8 +1441,7 @@ pub(super) fn inline_instantiation_items(
                             )
                             .unwrap_or(resolved);
                         let (mut shape, mut dims) =
-                            type_param_shape(&dt, resolved, scoped_eval_params);
-                        dims.extend(class_dims);
+                            type_param_shape(&dt, resolved, actual_dims, scoped_eval_params);
                         // §6.20.3: its declaration queries name this scope's
                         // declarations; fold them before the child sees them.
                         fold_actual_decl_queries(&mut shape, &mut dims, scoped_eval_params);
@@ -2694,7 +2703,7 @@ pub(super) fn inline_instantiation_items(
                                         ));
                                     }
                                     let (shape, dims) =
-                                        type_param_shape(def_dt, resolved_dt, &sub_local_params);
+                                        type_param_shape(def_dt, resolved_dt, None, &sub_local_params);
                                     tls_register_typedef_shape(&a.name.name, &shape, &dims);
                                 }
                             }
