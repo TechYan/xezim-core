@@ -18,6 +18,30 @@ fn items(src: &str) -> Vec<ModuleItem> {
 }
 
 #[test]
+fn a_clocking_event_list_keeps_each_edge_and_guard() {
+    use sv_parser::ast::stmt::Edge;
+
+    let items = items(
+        "module t; bit a, b, en; int count;
+           clocking cb @(posedge a or negedge b iff en, count);
+             input count;
+           endclocking
+         endmodule",
+    );
+    let cb = items.iter().find_map(|item| match item {
+        ModuleItem::ClockingDeclaration(cb) => Some(cb),
+        _ => None,
+    }).unwrap();
+    let events = &cb.clock_events;
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].edge, Some(Edge::Posedge));
+    assert!(events[0].iff.is_none());
+    assert_eq!(events[1].edge, Some(Edge::Negedge));
+    assert!(events[1].iff.is_some());
+    assert!(events[2].edge.is_none() && events[2].iff.is_none());
+}
+
+#[test]
 fn a_clocking_block_property_joins_the_module_clocked_by_the_block() {
     let items = items(
         "module t; bit clk, a, b;
