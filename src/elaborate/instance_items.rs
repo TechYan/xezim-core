@@ -1386,13 +1386,29 @@ pub(super) fn inline_instantiation_items(
                 let actuals: Vec<_> = type_overrides
                     .into_iter()
                     .map(|(name, dt)| {
-                        let scoped = scope_override_typerefs(
-                            &dt,
-                            parent_local_typedefs,
-                            prefix,
-                            &elab.typedef_types,
-                        );
-                        let resolved = resolve_typedef_chain_packed(&scoped, &elab.typedef_types);
+                        // §6.20.3, §6.23, §8.25: a class-scoped actual (also
+                        // from type(signal)) uses the parent's specialization.
+                        // Following the bare typedef chain first can discard
+                        // the alias and leave its class parameters unbound.
+                        let (resolved, class_dims) = match &dt {
+                            DataType::TypeReference { name, .. } if name.has_scope() => {
+                                resolve_specialized_class_data_type(&dt, scoped_eval_params, elab)
+                            }
+                            _ => None,
+                        }
+                        .map(|spec| (spec.data_type, spec.unpacked_dims))
+                        .unwrap_or_else(|| {
+                            let scoped = scope_override_typerefs(
+                                &dt,
+                                parent_local_typedefs,
+                                prefix,
+                                &elab.typedef_types,
+                            );
+                            (
+                                resolve_typedef_chain_packed(&scoped, &elab.typedef_types),
+                                Vec::new(),
+                            )
+                        });
                         // §6.20.3: a member type of the actual names a type of
                         // the instantiating scope; resolve it there before a
                         // same-named type parameter of the child shadows it.
@@ -1416,6 +1432,7 @@ pub(super) fn inline_instantiation_items(
                             .unwrap_or(resolved);
                         let (mut shape, mut dims) =
                             type_param_shape(&dt, resolved, scoped_eval_params);
+                        dims.extend(class_dims);
                         // §6.20.3: its declaration queries name this scope's
                         // declarations; fold them before the child sees them.
                         fold_actual_decl_queries(&mut shape, &mut dims, scoped_eval_params);
