@@ -109,7 +109,129 @@ pub(super) fn check_implicit_static_inits(
     ))
 }
 
+// §25.9, §6.22.1: a direct interface instance assignment must match
+// the target's specialization. Use the actual instance's elaborated
+// parameters, so overrides, defaults and aliases are compared by value.
+// Leave dynamic handles and parameters we cannot prove alone.
+fn check_interface_instance(
+    elab: &ElaboratedModule,
+    target: &str,
+    source: &str,
+) -> Result<(), String> {
+    let Some(DataType::Interface {
+        name, type_args, ..
+    }) = elab.var_decl_types.get(target)
+    else {
+        return Ok(());
+    };
+    let Some(instance) = elab
+        .instances
+        .iter()
+        .find(|inst| inst.path.as_str() == source)
+    else {
+        return Ok(());
+    };
+    let actual = instance.def_name.as_str();
+    let Some(params) = elab.interface_param_defaults.get(&name.name) else {
+        return Ok(());
+    };
+    if !elab.interfaces.contains(actual) {
+        return Ok(());
+    }
+    if actual != name.name {
+        return Err(format!(
+            "Cannot assign interface '{actual}' to virtual interface '{}' variable '{target}' (§25.9)",
+            name.name
+        ));
+    }
+    let defaults = elab.interface_param_default_exprs.get(&name.name);
+    let mut bound = HashMap::default();
+    for (idx, (param, default)) in params.iter().enumerate() {
+        let arg = type_args
+            .iter()
+            .enumerate()
+            .find_map(|(pos, e)| match &e.kind {
+                ExprKind::NamedArg(named) if named.name.name == *param => named.expr.as_deref(),
+                ExprKind::NamedArg(_) => None,
+                _ => (pos == idx).then_some(e),
+            });
+        let key = format!("{source}.{param}");
+        let differs = if let Some(value) = elab.parameters.get(&key) {
+            if value.is_real || value.has_xz() || !(1..=64).contains(&value.width) {
+                continue;
+            }
+            // Explicit arguments resolve in the enclosing scope. A
+            // dependent default uses preceding interface parameters.
+            let expected = match arg {
+                Some(e) => const_eval_i64_with_params(e, Some(&elab.parameters)),
+                None => defaults
+                    .and_then(|defs| defs.get(idx))
+                    .and_then(|(_, expr)| expr.as_ref())
+                    .and_then(|e| const_eval_i64_with_params(e, Some(&bound))),
+            };
+            let Some(expected) = expected else { continue };
+            let mask = u64::MAX >> (64 - value.width);
+            bound.insert(param.clone(), value.clone());
+            value.to_u64() != Some(expected as u64 & mask)
+        } else if let Some(dt) = elab.typedef_types.get(&key) {
+            // Names alone do not prove that two typedefs differ.
+            let expected = match arg {
+                Some(e) => Some(expr_to_arg_string(e)),
+                None => default.clone(),
+            };
+            let builtin = |ty: &str| {
+                if let Some(dt) = elab.typedef_types.get(ty) {
+                    canonicalize_builtin_type_fragment(&data_type_to_spec_fragment(dt)?)
+                } else {
+                    canonicalize_builtin_type_fragment(ty)
+                }
+            };
+            expected
+                .as_deref()
+                .and_then(builtin)
+                .zip(data_type_to_spec_fragment(dt).as_deref().and_then(builtin))
+                .is_some_and(|(lhs, rhs)| lhs != rhs)
+        } else {
+            false
+        };
+        if differs {
+            return Err(format!(
+                "Cannot assign '{source}' to virtual interface '{}' variable '{target}': parameter '{param}' differs (§25.9)",
+                name.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), String> {
+    validate_assignment_types(elab, AssignmentCheck::Enum)
+}
+
+// Instance overrides are final only after inlining and defparam resolution.
+// Use the same lexical-scope walk as the earlier enum check.
+pub(crate) fn validate_interface_assignments(elab: &ElaboratedModule) -> Result<(), String> {
+    if elab.interfaces.is_empty()
+        || !elab
+            .instances
+            .iter()
+            .any(|i| elab.interfaces.contains(i.def_name.as_str()))
+    {
+        return Ok(());
+    }
+    validate_assignment_types(elab, AssignmentCheck::Interface)
+}
+
+#[derive(Clone, Copy)]
+enum AssignmentCheck {
+    Enum,
+    Interface,
+}
+
+fn validate_assignment_types(
+    elab: &ElaboratedModule,
+    check: AssignmentCheck,
+) -> Result<(), String> {
     use crate::ast::expr::{ExprKind, Expression};
     use crate::ast::stmt::{Statement, StatementKind};
     fn try_const_u64(e: &Expression, elab: &ElaboratedModule) -> Option<u64> {
@@ -172,11 +294,27 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
         rvalue: &Expression,
         elab: &ElaboratedModule,
         scopes: &[Scope],
+        check: AssignmentCheck,
     ) -> Result<(), String> {
         if let ExprKind::Ident(bx_ident) = &lvalue.kind { let h = &**bx_ident;
             if h.path.len() == 1 {
                 let name = &h.path[0].name.name;
-                let tname = match scopes.iter().rev().find_map(|scope| scope.get(name)) {
+                let local = scopes.iter().rev().find_map(|scope| scope.get(name));
+                if matches!(check, AssignmentCheck::Interface) {
+                    if local.is_none()
+                        && h.path[0].selects.is_empty()
+                        && let ExprKind::Ident(rhs) = &rvalue.kind
+                        && let [src] = rhs.path.as_slice()
+                        && src.selects.is_empty()
+                        && !scopes
+                            .iter()
+                            .any(|scope| scope.contains_key(&src.name.name))
+                    {
+                        check_interface_instance(elab, name, &src.name.name)?;
+                    }
+                    return Ok(());
+                }
+                let tname = match local {
                     Some(local) => local.as_deref(),
                     None => elab.signals.get(name).and_then(|sig| {
                         let tname = sig.type_name.as_deref().map(String::as_str)?;
@@ -204,16 +342,17 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
         s: &Statement,
         elab: &ElaboratedModule,
         scopes: &mut Vec<Scope>,
+        check: AssignmentCheck,
     ) -> Result<(), String> {
         match &s.kind {
             StatementKind::BlockingAssign { lvalue, rvalue }
             | StatementKind::NonblockingAssign { lvalue, rvalue, .. } => {
-                check_assign(lvalue, rvalue, elab, scopes)?;
+                check_assign(lvalue, rvalue, elab, scopes, check)?;
             }
             StatementKind::SeqBlock { stmts, .. } | StatementKind::ParBlock { stmts, .. } => {
                 scopes.push(declarations(stmts, elab));
                 for s in stmts {
-                    walk_stmt(s, elab, scopes)?;
+                    walk_stmt(s, elab, scopes, check)?;
                 }
                 scopes.pop();
             }
@@ -222,9 +361,9 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
                 else_stmt,
                 ..
             } => {
-                walk_stmt(then_stmt, elab, scopes)?;
+                walk_stmt(then_stmt, elab, scopes, check)?;
                 if let Some(e) = else_stmt {
-                    walk_stmt(e, elab, scopes)?;
+                    walk_stmt(e, elab, scopes, check)?;
                 }
             }
             StatementKind::For { init, body, .. } => {
@@ -238,7 +377,7 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
                     }
                 }
                 scopes.push(scope);
-                walk_stmt(body, elab, scopes)?;
+                walk_stmt(body, elab, scopes, check)?;
                 scopes.pop();
             }
             StatementKind::Foreach { vars, body, .. } => {
@@ -248,28 +387,28 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
                     .map(|v| (v.name.clone(), None))
                     .collect();
                 scopes.push(scope);
-                walk_stmt(body, elab, scopes)?;
+                walk_stmt(body, elab, scopes, check)?;
                 scopes.pop();
             }
             StatementKind::While { body, .. }
             | StatementKind::DoWhile { body, .. }
             | StatementKind::Forever { body }
-            | StatementKind::Repeat { body, .. } => walk_stmt(body, elab, scopes)?,
+            | StatementKind::Repeat { body, .. } => walk_stmt(body, elab, scopes, check)?,
             StatementKind::Case { items, .. } => {
                 for it in items {
-                    walk_stmt(&it.stmt, elab, scopes)?;
+                    walk_stmt(&it.stmt, elab, scopes, check)?;
                 }
             }
-            StatementKind::TimingControl { stmt, .. } => walk_stmt(stmt, elab, scopes)?,
+            StatementKind::TimingControl { stmt, .. } => walk_stmt(stmt, elab, scopes, check)?,
             _ => {}
         }
         Ok(())
     }
     for ib in elab.initial_blocks.iter().chain(&elab.program_initial_blocks) {
-        walk_stmt(&ib.stmt, elab, &mut Vec::new())?;
+        walk_stmt(&ib.stmt, elab, &mut Vec::new(), check)?;
     }
     for ab in &elab.always_blocks {
-        walk_stmt(&ab.stmt, elab, &mut Vec::new())?;
+        walk_stmt(&ab.stmt, elab, &mut Vec::new(), check)?;
     }
     for f in elab.functions.values() {
         let mut scope = declarations(&f.items, elab);
@@ -279,7 +418,7 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
         }
         let mut scopes = vec![scope];
         for s in &f.items {
-            walk_stmt(s, elab, &mut scopes)?;
+            walk_stmt(s, elab, &mut scopes, check)?;
         }
     }
     for t in elab.tasks.values() {
@@ -289,7 +428,7 @@ pub(super) fn validate_enum_assignments(elab: &ElaboratedModule) -> Result<(), S
         }
         let mut scopes = vec![scope];
         for s in &t.items {
-            walk_stmt(s, elab, &mut scopes)?;
+            walk_stmt(s, elab, &mut scopes, check)?;
         }
     }
     Ok(())

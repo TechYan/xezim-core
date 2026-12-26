@@ -4840,6 +4840,7 @@ fn parse_and_elaborate(
             ),
         ));
     }
+    elaborate::validate_interface_assignments(&elab)?;
     elaborate::validate_inlined_procedural_drivers(&elab)?;
     elaborate::validate_pending_cont_assigns(&elab)?;
     elab_phase("inline instantiations", &mut phase_t);
