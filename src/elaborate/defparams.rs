@@ -968,6 +968,37 @@ pub(super) fn bare_typedef_step(
     }
 }
 
+/// §6.20.3, §8.25: the parser keeps a bare type argument in `C#(T)`
+/// as an identifier. After inlining, only the instance's alias of T
+/// remains. Qualify the actual, leaving the formal in `.ITEM(T)` alone.
+pub(super) fn scope_class_argument(
+    arg: &mut Expression,
+    prefix: &str,
+    is_local: &impl Fn(&str) -> bool,
+) {
+    let name = match &mut arg.kind {
+        ExprKind::NamedArg(named) => {
+            if let Some(actual) = &mut named.expr {
+                scope_class_argument(actual, prefix, is_local);
+            }
+            return;
+        }
+        ExprKind::Ident(id)
+            if id.root.is_none() && id.path.len() == 1 && id.path[0].selects.is_empty() =>
+        {
+            &mut id.path[0].name.name
+        }
+        ExprKind::TypeLiteral(ty) => match ty.as_mut() {
+            DataType::TypeReference { name, .. } if name.scopes.is_empty() => &mut name.name.name,
+            _ => return,
+        },
+        _ => return,
+    };
+    if is_local(name) {
+        *name = cat2(prefix, name);
+    }
+}
+
 /// §6.18/§23.10: rename every bare `TypeReference` in `dt` that names one of
 /// `local_names` to its instance-scoped form `"<prefix><name>"`. A typedef
 /// stored under a scoped key still carried BARE member-type references, so a
@@ -984,13 +1015,19 @@ pub(super) fn scope_local_typerefs(
             dimensions,
             type_args,
             span,
-        } if name.scopes.is_empty() && local_names.contains(&name.name.name) => {
+        } => {
             let mut nn = name.clone();
-            nn.name.name = cat2(&prefix, &name.name.name);
+            if name.scopes.is_empty() && local_names.contains(&name.name.name) {
+                nn.name.name = cat2(prefix, &name.name.name);
+            }
+            let mut type_args = type_args.clone();
+            for arg in &mut type_args {
+                scope_class_argument(arg, prefix, &|n| local_names.contains(n));
+            }
             DataType::TypeReference {
                 name: nn,
                 dimensions: dimensions.clone(),
-                type_args: type_args.clone(),
+                type_args,
                 span: *span,
             }
         }

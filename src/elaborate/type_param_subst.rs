@@ -211,10 +211,15 @@ fn substitute_type_params_block(
 /// compound statements. No-op (identity, no clone churn beyond the move) when
 /// the binding map is empty.
 fn subst_type_param_dt(
-    data_type: DataType,
+    mut data_type: DataType,
     binds: &HashMap<String, DataType>,
     prefix: &str,
 ) -> DataType {
+    if let DataType::TypeReference { type_args, .. } = &mut data_type {
+        for arg in type_args {
+            scope_class_argument(arg, prefix, &|n| binds.contains_key(n));
+        }
+    }
     match &data_type {
         DataType::TypeReference {
             name,

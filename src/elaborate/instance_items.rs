@@ -4674,7 +4674,14 @@ pub(super) fn inline_instantiation_items(
                                 if !type_args.is_empty() {
                                     let args: Vec<Expression> = type_args
                                         .iter()
-                                        .map(|a| fold_class_param_arg(a, &sub_merged_params))
+                                        .map(|a| {
+                                            let mut arg =
+                                                fold_class_param_arg(a, &sub_merged_params);
+                                            scope_class_argument(&mut arg, &inst_prefix, &|n| {
+                                                sub_typedef_names_all.contains(n)
+                                            });
+                                            arg
+                                        })
                                         .collect();
                                     for decl in &dd.declarators {
                                         elab.class_type_args.insert(
