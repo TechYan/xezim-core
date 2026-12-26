@@ -314,6 +314,7 @@ endmodule
     sizes.sort_unstable();
     assert_eq!(sizes, [11, 35, 70]);
     assert_eq!(m.arrays.get("u.a.row"), Some(&(0, 4, 7)));
-    assert!(m.arrays.contains_key("u.b.row"));
+    // Storage records the lower and upper addresses of each dimension.
+    assert_eq!(m.arrays_2d.get("u.b.row"), Some(&((0, 4), (2, 3), 7)));
     assert!(!m.arrays.contains_key("c.row"));
 }
