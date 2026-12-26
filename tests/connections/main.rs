@@ -62,3 +62,4 @@ mod wildcard_import_unpacked_struct_layout;
 
 mod delayed_array_element_drivers;
 mod explicit_zero_delay;
+mod packed_member_driver_select;
