@@ -28,10 +28,13 @@ fn a_clocking_event_list_keeps_each_edge_and_guard() {
            endclocking
          endmodule",
     );
-    let cb = items.iter().find_map(|item| match item {
-        ModuleItem::ClockingDeclaration(cb) => Some(cb),
-        _ => None,
-    }).unwrap();
+    let cb = items
+        .iter()
+        .find_map(|item| match item {
+            ModuleItem::ClockingDeclaration(cb) => Some(cb),
+            _ => None,
+        })
+        .unwrap();
     let events = &cb.clock_events;
     assert_eq!(events.len(), 3);
     assert_eq!(events[0].edge, Some(Edge::Posedge));
