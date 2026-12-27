@@ -4406,27 +4406,9 @@ pub(super) fn inline_instantiation_items(
                 for sub_item in &prepared_sub.effective_items {
                     match sub_item {
                         ModuleItem::NetDeclaration(nd) => {
+                            let nd_spec = specialized_net_decl(nd, &sub_merged_params, elab);
+                            let nd = nd_spec.as_ref().map_or(nd, |(decl, _)| decl);
                             check_net_data_type_in(nd, elab, Some(sub_mod.name()))?;
-                            let nd_spec = resolve_specialized_class_data_type(
-                                &nd.data_type,
-                                &sub_merged_params,
-                                elab,
-                            );
-                            let nd_eff_owned;
-                            let nd = if let Some(spec) = &nd_spec {
-                                let mut cloned = nd.clone();
-                                cloned.data_type = spec.data_type.clone();
-                                if !spec.unpacked_dims.is_empty() {
-                                    for decl in &mut cloned.declarators {
-                                        decl.dimensions
-                                            .extend(spec.unpacked_dims.iter().cloned());
-                                    }
-                                }
-                                nd_eff_owned = cloned;
-                                &nd_eff_owned
-                            } else {
-                                nd
-                            };
                             let width = nd_spec.as_ref().map_or_else(
                                 || {
                                     resolve_type_width(
@@ -4435,7 +4417,7 @@ pub(super) fn inline_instantiation_items(
                                         Some(&elab.typedefs),
                                     )
                                 },
-                                |r| r.width,
+                                |(_, width)| *width,
                             );
                             for decl in &nd.declarators {
                                 let sig_name = cat2(&inst_prefix, &decl.name.name);

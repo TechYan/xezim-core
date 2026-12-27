@@ -157,23 +157,21 @@ pub(super) fn elaborate_items(
                 }
             }
             ModuleItem::NetDeclaration(nd) => {
+                let nd_spec = specialized_net_decl(nd, &elab.parameters, elab);
+                let nd = nd_spec.as_ref().map_or(nd, |(decl, _)| decl);
                 check_net_data_type(nd, elab)?;
-                let nd_spec =
-                    resolve_specialized_class_data_type(&nd.data_type, &elab.parameters, elab);
-                let eff_nd_dt: &DataType =
-                    nd_spec.as_ref().map_or(&nd.data_type, |r| &r.data_type);
                 check_hard_packed_union_widths(&nd.data_type, elab, nd.span)?;
                 let width = nd_spec.as_ref().map_or_else(
                     || {
                         resolve_type_width(&nd.data_type, Some(&elab.parameters), Some(&elab.typedefs))
                     },
-                    |r| r.width,
+                    |(_, width)| *width,
                 );
-                let is_signed = is_type_signed_resolved(eff_nd_dt, &elab.typedef_types);
-                let is_real = is_type_real_resolved(eff_nd_dt, &elab.typedef_types);
+                let is_signed = is_type_signed_resolved(&nd.data_type, &elab.typedef_types);
+                let is_real = is_type_real_resolved(&nd.data_type, &elab.typedef_types);
                 for decl in &nd.declarators {
-                    if let Some(spec) = &nd_spec {
-                        register_port_packed_shape(elab, &decl.name.name, &spec.data_type);
+                    if nd_spec.is_some() {
+                        register_port_packed_shape(elab, &decl.name.name, &nd.data_type);
                     }
                     // §7.6: net arrays retain left-to-right declaration order too.
                     if let Some(dims) = declared_unpacked_dims(&decl.dimensions, &elab.parameters) {

@@ -343,6 +343,27 @@ pub struct ResolvedClassTypedef {
     pub signed: bool,
 }
 
+/// §6.6, §7.2.1, §7.4.2, §8.25: use the same specialization for a
+/// net's width, individual fields and element type. A size such as [N]
+/// can look associative until the class arguments are bound. Leave an
+/// actual dynamic dimension on the original typedef for net type checking.
+pub(super) fn specialized_net_decl(
+    nd: &crate::ast::decl::NetDeclaration,
+    params: &HashMap<String, Value>,
+    elab: &ElaboratedModule,
+) -> Option<(crate::ast::decl::NetDeclaration, u32)> {
+    let spec = resolve_specialized_class_data_type(&nd.data_type, params, elab)?;
+    fixed_unpacked_shape(&spec.unpacked_dims, params)?;
+    let mut net = nd.clone();
+    net.data_type = spec.data_type;
+    if !spec.unpacked_dims.is_empty() {
+        for decl in &mut net.declarators {
+            decl.dimensions.extend(spec.unpacked_dims.iter().cloned());
+        }
+    }
+    Some((net, spec.width))
+}
+
 pub(crate) fn builtin_keyword_to_data_type(name: &str, span: Span) -> Option<DataType> {
     use crate::ast::types::{IntegerAtomType, IntegerVectorType, RealType, SimpleType};
     match name {
