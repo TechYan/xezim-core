@@ -359,3 +359,38 @@ endmodule
         }
     }
 }
+
+#[test]
+fn root_net_retains_specialized_unpacked_dimensions() {
+    // §6.6, §7.4.2, §8.25: the dimensions on a declarator are outside
+    // the ones in the class typedef. The packed width is per element.
+    for bounds in ["[0:N-1]", "[N]"] {
+        let src = format!(
+            r#"
+class stripe #(int W=8, N=2);
+  typedef logic [W-1:0] row {bounds};
+endclass
+module top;
+  typedef stripe#(7,5) strip;
+  wire strip::row paint, swatch[3:2];
+endmodule
+"#
+        );
+        let mut m = xezim_core::parse_and_elaborate_multi(
+            &[src],
+            Some("top"),
+            &[],
+            &["t.sv".to_string()],
+            &[],
+        )
+        .expect("elaborate")
+        .1;
+        m.materialize_pending();
+        assert_eq!(m.arrays.get("paint"), Some(&(0, 4, 7)), "{bounds}");
+        assert_eq!(
+            m.arrays_2d.get("swatch"),
+            Some(&((2, 3), (0, 4), 7)),
+            "{bounds}"
+        );
+    }
+}
