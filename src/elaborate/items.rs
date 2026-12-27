@@ -170,15 +170,33 @@ pub(super) fn elaborate_items(
                 let is_signed = is_type_signed_resolved(&nd.data_type, &elab.typedef_types);
                 let is_real = is_type_real_resolved(&nd.data_type, &elab.typedef_types);
                 for decl in &nd.declarators {
-                    if nd_spec.is_some() {
-                        register_port_packed_shape(elab, &decl.name.name, &nd.data_type);
+                    // §6.6, §7.2.1, §7.4, §27.5: a generated net has a
+                    // scoped name by now. Record its type and geometry under
+                    // that name, including ordinary nets without class actuals.
+                    let name = &decl.name.name;
+                    register_port_packed_shape(elab, name, &nd.data_type);
+                    if !elab.var_decl_types.contains_key(name) {
+                        let ty = crate::decl_types::intern_top_decl_type(&nd.data_type);
+                        elab.var_decl_types.insert_shared(name.clone(), ty);
                     }
-                    // §7.6: net arrays retain left-to-right declaration order too.
-                    if let Some(dims) = declared_unpacked_dims(&decl.dimensions, &elab.parameters) {
+                    // §7.6: keep declaration order separate from the storage
+                    // bounds. A fixed net array is a set of width-bit nets.
+                    let effective_dims = normalize_unpacked_dims(
+                        &decl.dimensions,
+                        &elab.parameters,
+                        &elab.typedef_types,
+                    );
+                    if let Some(dims) = declared_unpacked_dims(&effective_dims, &elab.parameters) {
                         if dims.first().is_some_and(|(l, r)| l > r) {
-                            elab.descending_arrays.insert(decl.name.name.clone());
+                            elab.descending_arrays.insert(name.clone());
                         }
-                        elab.unpacked_decl_dims.insert(decl.name.name.clone(), dims);
+                        elab.unpacked_decl_dims.insert(name.clone(), dims);
+                    }
+                    if !effective_dims.is_empty()
+                        && let Some(shape) = fixed_unpacked_shape(&effective_dims, &elab.parameters)
+                    {
+                        register_fixed_unpacked_array(elab, name, &shape, width, false);
+                        mark_array_z_init_if_4state(elab, name, &nd.data_type);
                     }
                     if let Some(d) = net_delay_of(decl, nd, &elab.parameters) {
                         elab.net_delays.insert(decl.name.name.clone(), d);
