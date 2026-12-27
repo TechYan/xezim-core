@@ -318,3 +318,44 @@ endmodule
     assert_eq!(m.arrays_2d.get("u.b.row"), Some(&((0, 4), (2, 3), 7)));
     assert!(!m.arrays.contains_key("c.row"));
 }
+
+#[test]
+fn root_net_retains_specialized_struct_fields() {
+    // §6.6, §6.23, §7.2.1, §8.25: a class alias can supply some of the
+    // actuals and leave others at their defaults. The root wire and the port
+    // typed via type(wire) must agree even on the offsets of individual fields.
+    let src = r#"
+package stencils;
+  class stencil #(int H=5, B=9, L=4);
+    typedef struct packed { logic [H-1:0] hi; logic [L-1:0] lo; } pattern;
+  endclass
+endpackage
+module see #(parameter type T=logic)(input wire T a);
+endmodule
+module top;
+  import stencils::*;
+  localparam W=12;
+  typedef stencil#(W, 2) style;
+  wire style::pattern sign;
+  see #(.T(type(sign))) s(sign);
+endmodule
+"#;
+    let mut m = xezim_core::parse_and_elaborate_multi(
+        &[src.to_string()],
+        Some("top"),
+        &[],
+        &["t.sv".to_string()],
+        &[],
+    )
+    .expect("elaborate")
+    .1;
+    m.materialize_pending();
+    for name in ["sign", "s.a"] {
+        assert_eq!(m.signals.get(name).unwrap().width, 16, "{name}");
+        let fields = m.packed_struct_fields.get(name).unwrap();
+        for (field, expected) in [("hi", (4, 12)), ("lo", (0, 4))] {
+            let (_, offset, width) = fields.iter().find(|(n, _, _)| n == field).unwrap();
+            assert_eq!((*offset, *width), expected, "{name}.{field}");
+        }
+    }
+}
